@@ -34,7 +34,7 @@ source "$MINIFORGE_DIR/etc/profile.d/conda.sh"
 
 # Place the env under project space as well
 ENV_PREFIX="$AORAKI_BASE/.conda/aoraki-verlan-e2e"
-ENV_YML="$REPO_ROOT/envs/aoraki-verlan-e2e.yml"
+ENV_YML="$REPO_ROOT/configs/aoraki-verlan-e2e.yml"
 
 if [[ ! -f "$ENV_YML" ]]; then
   echo "[ERROR] Unable to locate env spec at $ENV_YML" >&2

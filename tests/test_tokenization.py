@@ -1,29 +1,13 @@
-import re
-from pathlib import Path
+from src.detect.detect_infer import RAW_DIR, has_fuzzy_verlan, load_verlan_set, tokenize_basic
 
-import pandas as pd
-from unidecode import unidecode
 
-def toks(s: str):
-    """Tokenize a string using the same logic as the original script."""
-    return re.findall(r"[a-z0-9]+(?:’[a-z0-9]+)?", unidecode(s.lower()))
+def test_lexicon_matches():
+    lexicon = load_verlan_set(RAW_DIR / "GazetteerEntries.xlsx")
+    assert "tebi" not in lexicon
+    assert "meuf" in lexicon
+    assert has_fuzzy_verlan(tokenize_basic("Je parle avec ma MEUF"), lexicon)
+    assert not has_fuzzy_verlan(tokenize_basic("Salut mon pote"), lexicon)
 
-def load_lexicon():
-    """Load the lexicon of known verlan forms."""
-    data_path = Path(__file__).resolve().parents[1] / "data" / "raw" / "GazetteerEntries.xlsx"
-    df = pd.read_excel(data_path)
-    return set(df["verlan_form"].dropna().astype(str).str.lower())
 
-def test_tokenization_and_lexicon_matches():
-    lexicon = load_lexicon()
-    cases = [
-        ("je joue ma bite", ["je", "joue", "ma", "bite"], []),
-        ("Je joue ma bite.", ["je", "joue", "ma", "bite"], []),
-        ("Je joue ma tebi.", ["je", "joue", "ma", "tebi"], []),
-        ("Je joue avec mon chat.", ["je", "joue", "avec", "mon", "chat"], []),
-        ("Je parle avec ma meuf.", ["je", "parle", "avec", "ma", "meuf"], ["meuf"]),
-    ]
-    for sentence, expected_tokens, expected_hits in cases:
-        tokens = toks(sentence)
-        assert tokens == expected_tokens
-        assert sorted(set(tokens) & lexicon) == expected_hits
+def test_fuzzy_match_checks_character_reversal():
+    assert has_fuzzy_verlan(["fuem"], {"meuf"})

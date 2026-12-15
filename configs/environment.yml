@@ -9,6 +9,8 @@ dependencies:
   # Install the GPU version of PyTorch (CUDA 11.8) via conda
   - pytorch=2.2.2
   - pytorch-cuda=11.8
+  - matplotlib
+  - pytest
   - pip
   - pip:
       - transformers==4.40.2
@@ -26,4 +28,3 @@ dependencies:
       - huggingface_hub==0.23.2
       - tqdm==4.67.1
       - pyyaml==6.0.2
-      - unidecode==1.4.0

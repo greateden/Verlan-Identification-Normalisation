@@ -1,24 +1,11 @@
-"""
-Detection inference utilities and CLI.
-
-Pipeline:
-- sfr_mistral: Salesforce/SFR-Embedding-Mistral encoder + LR head at models/detect/latest/
-
-Also exposes helper functions used by other modules/tests:
-- tokenize_basic(text) -> List[str]
-- load_verlan_set(path) -> Set[str]
-- has_fuzzy_verlan(tokens, vset) -> bool
-
-Usage examples:
-
-"""
+"""Score sentences with the frozen Mistral encoder and a logistic regression head."""
 
 from __future__ import annotations
 
 import argparse
 import os
 from pathlib import Path
-from typing import Iterable, List, Set, Tuple
+from typing import Iterable, List, Set
 
 import numpy as np
 
@@ -26,9 +13,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
 
 
-# ------------------------ Basic helpers exposed to other modules ------------------------
 def tokenize_basic(text: str) -> List[str]:
-    return [t for t in str(text).lower().strip().split() if t]
+    return str(text).lower().split()
 
 
 def load_verlan_set(gaz_path: Path | str | os.PathLike) -> Set[str]:
@@ -42,10 +28,7 @@ def load_verlan_set(gaz_path: Path | str | os.PathLike) -> Set[str]:
 
 
 def has_fuzzy_verlan(tokens: Iterable[str], vset: Set[str]) -> bool:
-    """Lightweight heuristic: token is in lexicon or its reverse is.
-
-    This deliberately stays simple to avoid heavy deps during rule scoring.
-    """
+    """Match a token or its character reversal against the lexicon."""
     for t in tokens:
         t = str(t).lower()
         if t in vset or t[::-1] in vset:
@@ -53,7 +36,6 @@ def has_fuzzy_verlan(tokens: Iterable[str], vset: Set[str]) -> bool:
     return False
 
 
-# ------------------------ Embedding backends ------------------------
 def _embed_sfr_mistral(texts: List[str], max_len: int, batch_size: int) -> np.ndarray:
     import torch
     from transformers import AutoTokenizer, AutoModel, BitsAndBytesConfig
@@ -100,19 +82,11 @@ def _embed_sfr_mistral(texts: List[str], max_len: int, batch_size: int) -> np.nd
     return np.vstack(out) if out else np.zeros((0, enc.config.hidden_size), dtype=np.float32)
 
 
-# Note: The experimental Mistral-tokenizer -> BERT-encoder path has been removed.
-
-
-# ------------------------ I/O helpers ------------------------
 def _read_texts(infile: Path) -> List[str]:
-    """Legacy helper kept for backward compatibility (TXT path).
-
-    Returns just the list of texts. Used when the input is a plain .txt file.
-    """
     return [line.strip() for line in infile.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def _read_dataframe(infile: Path):  # aligned with detect_benchmark_mistral_bert._read_dataframe
+def _read_dataframe(infile: Path):
     import pandas as pd
 
     suf = infile.suffix.lower()
@@ -131,13 +105,7 @@ def _read_dataframe(infile: Path):  # aligned with detect_benchmark_mistral_bert
         except Exception:
             texts = _read_texts(infile)
             return pd.DataFrame({"text": texts})
-    # Ensure 'text' column exists
-    if "text" not in df.columns:
-        df = df.copy()
-        df["text"] = df.iloc[:, 0].astype(str)
-    else:
-        df = df.copy()
-        df["text"] = df["text"].astype(str)
+    df["text"] = df.get("text", df.iloc[:, 0]).astype(str)
     return df
 
 
@@ -167,7 +135,6 @@ def _read_threshold(config_path: Path | None, default: float = 0.50) -> float:
         return default
 
 
-# ------------------------ CLI ------------------------
 def build_argparser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Verlan detection inference")
     p.add_argument("--infile", required=True, help="Input .txt/.csv/.xlsx with a 'text' column or one per line")
@@ -176,8 +143,7 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--batch_size", type=int, default=32)
     p.add_argument("--max_length", type=int, default=128)
 
-    # model head locations
-    p.add_argument("--head_dir", default=None, help="Directory containing lr_head.joblib; defaults per pipeline")
+    p.add_argument("--head_dir", default=None, help="Directory containing lr_head.joblib (default: models/detect/latest)")
     p.add_argument("--threshold", type=float, default=None, help="Override threshold from config")
     return p
 
@@ -192,17 +158,12 @@ def main(argv: List[str] | None = None) -> int:
 
     threshold = float(args.threshold) if args.threshold is not None else _read_threshold(config_path)
 
-    # pick head dir
-    if args.head_dir is not None:
-        head_dir = Path(args.head_dir)
-    else:
-        head_dir = PROJECT_ROOT / "models" / "detect" / "latest"
+    head_dir = Path(args.head_dir) if args.head_dir else PROJECT_ROOT / "models" / "detect" / "latest"
     head_path = head_dir / "lr_head.joblib"
     if not head_path.exists():
         raise FileNotFoundError(f"Head not found: {head_path}")
     clf = joblib.load(head_path)
 
-    # Read full dataframe to preserve original columns (mirrors benchmark infer behavior)
     df_in = _read_dataframe(infile)
     texts = df_in["text"].astype(str).tolist()
     X = _embed_sfr_mistral(texts, max_len=args.max_length, batch_size=args.batch_size)

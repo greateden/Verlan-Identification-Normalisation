@@ -1,14 +1,11 @@
-# -*- coding: utf-8 -*-
-"""
-Inference for Verlan → Standard French conversion (with resized vocab)
-- To match training: first expand the tokenizer (read GazetteerEntries.xlsx), then resize embeddings, then load the LoRA weights
-"""
+"""Expand the Mistral vocabulary before loading the trained verlan conversion adapter."""
 
-import os, sys, argparse
+import argparse
+import os
 from pathlib import Path
 
 BASE_MODEL = "mistralai/Mistral-7B-Instruct-v0.2"
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
 ADAPTER_DIR = PROJECT_ROOT / "models" / "convert" / "latest" / "mistral-verlan-conv"
 NEW_TOK_FILE = RAW_DIR / "GazetteerEntries.xlsx"
@@ -57,7 +54,6 @@ def build_model(adapter_dir: str = ADAPTER_DIR):
         bnb_4bit_quant_type="nf4",
     )
 
-    # Load tokenizer first and expand
     tok, _ = load_and_expand_tokenizer()
 
     # Load base model, then adjust embeddings to match the tokenizer (important: before loading LoRA)
@@ -80,7 +76,6 @@ def build_model(adapter_dir: str = ADAPTER_DIR):
     # Resize base model's embedding / lm_head to tokenizer length (pad_to_multiple_of=8 as in training)
     base.resize_token_embeddings(len(tok), pad_to_multiple_of=8)
 
-    # Load LoRA weights (shapes will match now)
     model = PeftModel.from_pretrained(base, adapter_dir)
     model.eval()
     return model, tok

@@ -1,32 +1,5 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Experiment B: End-to-end fine-tuning with mean pooling + linear head
-
-Purpose
-- Compare to the frozen-encoder + CPU LogisticRegression baseline (Experiment A).
-- If end-to-end fine-tuning significantly outperforms the frozen baseline, it suggests
-  Mistral did not already encode verlan knowledge linearly; if performance is similar,
-  it suggests pretraining already captured the relevant structure.
-
-Model
-- Encoder: Salesforce/SFR-Embedding-Mistral
-- Head:    Linear( hidden_size -> 1 ) trained jointly with the encoder
-- Pooling: Mean over valid tokens (attention mask), then L2-normalize
-- Loss:    BCEWithLogitsLoss with optional positive-class weighting
-
-Notes
-- Full fine-tuning of a 7B encoder is memory-intensive. This script matches the
-  baseline's quantization settings (4-bit NF4 + BF16 compute, device_map=auto).
-  For practical fine-tuning, LoRA/QLoRA is recommended (not included here).
-
-Usage (examples)
-  # Default run (GPU if available)
-  python -m src.detect.detect_train_lr_e2e --epochs 3 --batch_size 32 --max_length 512 --lr 2e-5
-
-Dependencies
-- torch>=2.2, transformers>=4.41, bitsandbytes>=0.43, scikit-learn, pandas, numpy, openpyxl
-"""
+"""Train Mistral and a linear classifier on sentence-level verlan labels."""
 
 from __future__ import annotations
 
@@ -50,15 +23,12 @@ from src.detect.data_utils import (
 from src.detect.eval_utils import confusion_from_arrays, save_predictions
 
 
-# ------------------------ Tunable parameters ------------------------
 MODEL_ID = "Salesforce/SFR-Embedding-Mistral"
 SEED = 42
 
-# Default batch size and length (aligned with LR baseline)
 DEF_BATCH = 32
 DEF_MAXLEN = 512
 
-# ------------------------ Stability/efficiency settings ------------------------
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128,garbage_collection_threshold:0.6")
 torch.backends.cuda.matmul.allow_tf32 = True
@@ -168,18 +138,9 @@ def evaluate(model: E2ELinear, loader: DataLoader, device: str) -> Dict[str, flo
     if len(np.unique(gold)) > 1:
         res["f1@0.5"] = float(f1_score(gold, (probs >= 0.5).astype(int), zero_division=0))
         res["acc@0.5"] = float(accuracy_score(gold, (probs >= 0.5).astype(int)))
-    # also return raw to enable threshold scan
     res["_probs"] = probs
     res["_gold"] = gold
     return res
-
-
-def scan_best_threshold(y_true: np.ndarray, y_score: np.ndarray) -> Tuple[float, float]:
-    # Deprecated: not used when evaluating strictly at threshold 0.5
-    ts = np.linspace(0, 1, 501)
-    f1s = [f1_score(y_true, (y_score >= t).astype(int), zero_division=0) for t in ts]
-    idx = int(np.argmax(f1s))
-    return float(ts[idx]), float(f1s[idx])
 
 
 def main():

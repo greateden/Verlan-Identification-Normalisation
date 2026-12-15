@@ -1,22 +1,7 @@
-# -*- coding: utf-8 -*-
-"""
-Evaluate thresholds on validation split for the current detector
-- Encoder: Salesforce/SFR-Embedding-Mistral (4-bit, BF16)
-- Classifier: models/detect/latest/lr_head.joblib
-- Rebuilds train/val/test with SEED=42 to match training split
-- Supports optional score calibration (temperature, Platt, isotonic)
-- Saves CSV with metrics for each threshold, and prints two recommended thresholds:
-  (a) best score by selected metric; (b) max recall with precision >= target
+"""Compare decision thresholds and calibration methods for the original logistic regression model."""
 
-Outputs:
-  models/detect/latest/threshold_eval.csv
-
-Usage:
-  python -m src.evaluate.evaluate_threshold
-  python -m src.evaluate.evaluate_threshold --tmin 0.05 --tmax 0.95 --tstep 0.02 --prec_target 0.85
-"""
-
-import os, argparse, sys
+import argparse
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -30,14 +15,14 @@ from sklearn.metrics import (
     average_precision_score,
 )
 import joblib
-from calibration import (
+from src.evaluate.calibration import (
     temperature_scale,
     platt_scale,
     isotonic_calibration,
 )
 
 MODEL_ID   = "Salesforce/SFR-Embedding-Mistral"
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR    = PROJECT_ROOT / "data" / "raw"
 MODEL_DIR  = PROJECT_ROOT / "models" / "detect" / "latest"
 HEAD_PATH  = MODEL_DIR / "lr_head.joblib"

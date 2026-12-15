@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Experiment D: End-to-end fine-tuning with a BERT-style classification head
-
-This mirrors the LR fine-tuning experiment but swaps the linear head for the
-same BERT-style classifier used in the frozen baseline.
-"""
+"""Train Mistral and a BERT-style classification head together."""
 
 from __future__ import annotations
 
@@ -28,16 +22,13 @@ from src.detect.data_utils import (
 )
 from src.detect.eval_utils import confusion_from_arrays, save_predictions
 
-# ------------------------ Tunable parameters ------------------------
 MODEL_ID = "Salesforce/SFR-Embedding-Mistral"
 SEED = 42
 HEAD_DROPOUT = 0.1
 
-# Default batch size and length (aligned with other experiments)
 DEF_BATCH = 32
 DEF_MAXLEN = 512
 
-# ------------------------ Stability/efficiency settings ------------------------
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128,garbage_collection_threshold:0.6")
 torch.backends.cuda.matmul.allow_tf32 = True

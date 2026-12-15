@@ -1,55 +1,13 @@
 #!/usr/bin/env python
-# -*- coding: utf-8 -*-
+"""Compare pooling, L2 normalisation, calibration and threshold selection.
+
+L8_MATRIX defines the eight combinations. Input must include text and labels.
+Use a separate output directory for each dataset to keep split indices aligned.
 """
-run_l8_ablation.py
-===================
-Taguchi L8 (2^4 fractional) ablation for Verlan detection using a frozen
-Salesforce/SFR-Embedding-Mistral encoder + Logistic Regression classifier.
 
-Factors (binary):
- 1. Pooling: CLS vs MEAN
- 2. L2 normalisation (sentence embedding) off vs on
- 3. Probability calibration (Platt / sigmoid) off vs on
- 4. Decision threshold: fixed 0.5 vs tuned t* (maximize F1 on validation)
-
-Hard-coded L8 design (covering main effects with 8 runs):
-
- run_id | Pool | L2 | Calib | Threshold
- -------------------------------------
-    1   | CLS  | 0  | 0     | 0.5
-    2   | CLS  | 0  | 1     | t*
-    3   | CLS  | 1  | 0     | t*
-    4   | CLS  | 1  | 1     | 0.5
-    5   | MEAN | 0  | 0     | t*
-    6   | MEAN | 0  | 1     | 0.5
-    7   | MEAN | 1  | 0     | 0.5
-    8   | MEAN | 1  | 1     | t*
-
-Outputs:
-  - results_l8.csv : consolidated metrics table (one row per run)
-  - split_indices.json : deterministic splits (train/val/test)
-  - cached embeddings in .cache_embeds/ keyed by file hash + encoder + pooling + params
-  - stdout pretty table of results
-
-Metrics per run (on test set):
- ap (Average Precision), auc (ROC-AUC), f1_at_0p5, f1_at_tstar, acc_at_tstar, brier,
- ece (10-bin Expected Calibration Error), youdenJ_val (max on val), t_J (argmax J),
- t_star (F1-opt threshold on val), F1_val_at_t_star, optional pair_win_rate.
-
-CLI Example:
- python run_l8_ablation.py \
-   --data_path data/raw/Sentences.xlsx --text_col text --label_col label \
-   --pairs_csv data/processed/verlan_pairs.csv --max_len 256 --batch_size 32 \
-   --load_in_4bit --bnb_quant_type nf4 --compute_dtype bfloat16 --device_map auto
-
-Recommended dependency versions (not enforced):
- torch>=2.2, transformers>=4.41, accelerate>=0.31, bitsandbytes>=0.43, scikit-learn>=1.4,
- pandas>=2.1, numpy>=1.24, tqdm, openpyxl (for .xlsx)
-
-NOTE: This script intentionally avoids any gazetteer lexicon usage; labels are assumed present.
-"""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import os
 import sys
 import json
@@ -86,22 +44,18 @@ except Exception:  # pragma: no cover
     from transformers import AutoTokenizer, AutoModel  # fallback w/o bitsandbytes
     BitsAndBytesConfig = None  # type: ignore
 
-# --------------------------------------------------------------------------------------
 # Constants & Global Settings
-# --------------------------------------------------------------------------------------
 SEED = 42
 ENCODER_NAME = "Salesforce/SFR-Embedding-Mistral"
 DEFAULT_MAX_LEN = 256
 DEFAULT_BATCH = 32
-CACHE_DIR = Path('.cache_embeds')
+CACHE_DIR = Path('.cache/embeddings')
 SPLIT_FILENAME = 'split_indices.json'
 RESULTS_CSV = 'results_l8.csv'
 
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-# --------------------------------------------------------------------------------------
 # Seeding utilities
-# --------------------------------------------------------------------------------------
 def set_seed(seed: int = SEED) -> None:
     random.seed(seed)
     np.random.seed(seed)
@@ -110,9 +64,7 @@ def set_seed(seed: int = SEED) -> None:
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
-# --------------------------------------------------------------------------------------
 # Metric helpers (ECE, threshold scanning, Youden's J)
-# --------------------------------------------------------------------------------------
 def compute_ece(probs: np.ndarray, labels: np.ndarray, n_bins: int = 10) -> float:
     """Compute Expected Calibration Error using equal-width bins in [0,1]."""
     bins = np.linspace(0.0, 1.0, n_bins + 1)
@@ -155,9 +107,7 @@ def youdens_j(probs: np.ndarray, labels: np.ndarray, num: int = 1001) -> Tuple[f
             best_j, best_t = j, float(t)
     return best_j, best_t
 
-# --------------------------------------------------------------------------------------
 # Data loading & preprocessing
-# --------------------------------------------------------------------------------------
 def normalize_text(s: str) -> str:
     # Keep accents but ensure NFC & strip control characters
     s = unicodedata.normalize('NFC', str(s))
@@ -180,9 +130,7 @@ def load_dataset(path: Path, text_col: str, label_col: str) -> pd.DataFrame:
     df['label'] = df['label'].astype(int)
     return df.reset_index(drop=True)
 
-# --------------------------------------------------------------------------------------
 # Split management
-# --------------------------------------------------------------------------------------
 def _splits_valid(splits: Dict[str, List[int]], n: int) -> bool:
     """Basic validation: all indices must be within [0, n-1]."""
     try:
@@ -236,9 +184,7 @@ def make_or_load_splits(df: pd.DataFrame, seed: int, split_file: Path) -> Dict[s
         json.dump(splits, f, indent=2)
     return splits
 
-# --------------------------------------------------------------------------------------
 # Embedding / Encoder utilities with caching
-# --------------------------------------------------------------------------------------
 @dataclass
 class EmbedConfig:
     model_name: str = ENCODER_NAME
@@ -329,7 +275,7 @@ class SentenceEmbedder:
             if torch.cuda.is_available() and autocast_dtype:
                 return torch.autocast(device_type='cuda', dtype=autocast_dtype)
             else:
-                return contextlib_null()
+                return nullcontext()
 
         for i in tqdm(range(0, len(texts), bs), desc=f"Embedding ({pooling},L2={int(l2)})", ncols=100):
             batch_texts = texts[i:i+bs]
@@ -352,14 +298,7 @@ class SentenceEmbedder:
         logging.info(f"Saved embeddings cache: {cache_file.name}")
         return arr
 
-import contextlib  # Add this import at the top if not present
 
-# Use contextlib.nullcontext for a no-op context manager (used when autocast disabled)
-contextlib_null = contextlib.nullcontext
-
-# --------------------------------------------------------------------------------------
-# Experiment routine per configuration
-# --------------------------------------------------------------------------------------
 @dataclass
 class RunConfig:
     run_id: int
@@ -467,9 +406,7 @@ def run_single_config(cfg: RunConfig, embeds: np.ndarray, labels: np.ndarray, sp
         F1_val_at_t_star=float(f1_val_t),
     )
 
-# --------------------------------------------------------------------------------------
 # Pair-win rate evaluation
-# --------------------------------------------------------------------------------------
 
 def load_pairs(pairs_path: Optional[Path]) -> Optional[pd.DataFrame]:
     if not pairs_path:
@@ -499,9 +436,7 @@ def compute_pair_win_rate(df_pairs: pd.DataFrame, embedder: SentenceEmbedder, po
     wins = (probs_v > probs_s).mean()
     return float(wins)
 
-# --------------------------------------------------------------------------------------
 # Orchestration
-# --------------------------------------------------------------------------------------
 L8_MATRIX: List[RunConfig] = [
     RunConfig(1, 'CLS',  False, False, 'fixed'),
     RunConfig(2, 'CLS',  False, True,  'tune'),
@@ -513,9 +448,7 @@ L8_MATRIX: List[RunConfig] = [
     RunConfig(8, 'MEAN', True,  True,  'tune'),
 ]
 
-# --------------------------------------------------------------------------------------
 # Pretty table utility
-# --------------------------------------------------------------------------------------
 
 def format_table(results: List[RunResult]) -> str:
     cols = [
@@ -531,9 +464,7 @@ def format_table(results: List[RunResult]) -> str:
         lines.append(line)
     return '\n'.join(lines)
 
-# --------------------------------------------------------------------------------------
 # Main
-# --------------------------------------------------------------------------------------
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="L8 ablation for Verlan detection")
@@ -548,7 +479,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument('--compute_dtype', type=str, default='bfloat16')
     p.add_argument('--device_map', type=str, default='auto')
     p.add_argument('--log_level', type=str, default='INFO')
-    p.add_argument('--out_dir', type=str, default='.')
+    p.add_argument('--out_dir', type=str, default='runs/l8')
     p.add_argument('--lr_head_path', type=str, default=None, help='Optional path to a pretrained LogisticRegression head (.joblib)')
     return p.parse_args(argv)
 
@@ -580,8 +511,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     embedder = SentenceEmbedder(embed_cfg)
 
-    # We'll store embeddings per pooling + L2 combination actually required by L8.
-    # Distinct combos appearing in matrix:
     pooling_l2_combos = sorted(set((rc.pooling, rc.l2) for rc in L8_MATRIX))
 
     text_list = df['text'].tolist()

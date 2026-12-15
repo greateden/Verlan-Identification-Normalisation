@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the figures used in the final report.
-
-The script re-creates all plots that have been incrementally crafted inside the
-CLI.  It relies on the cached experiment artefacts stored under
-``experiment_results`` and writes PNGs into ``final report/report folder/figures``.
-"""
+"""Draw the report figures from saved predictions and trial summaries."""
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Dict, Iterable, Tuple
+from typing import Dict
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -19,7 +14,7 @@ from sklearn.metrics import accuracy_score, f1_score
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = ROOT / "experiment_results"
-FIG_DIR = ROOT / "final report" / "report folder" / "figures"
+FIG_DIR = ROOT / "runs" / "figures"
 
 # Consistent ordering for bars/markers across plots
 TRAINED_MODELS = ["Frozen+LR", "Frozen+BERT", "E2E+LR", "E2E+BERT"]
@@ -34,74 +29,30 @@ def _load_trials(model: str) -> pd.DataFrame:
     csv_path = RESULTS_DIR / model / "trials_summary.csv"
     if not csv_path.exists():
         raise FileNotFoundError(f"Missing trials_summary for {model}: {csv_path}")
-    trials = pd.read_csv(csv_path)
-    return trials
+    return pd.read_csv(csv_path)
 
 
-def _load_targeted_predictions(
-    model: str,
-    seed_dir: Path,
-    dataset: str,
-    variant: str,
-) -> pd.DataFrame:
-    """Load targeted predictions for a given seed."""
-    file_map = {
-        "historical": "verlan_test_set_predictions.csv",
-        "invented": "verlan_test_set_invented_predictions.csv",
-        "slang": "slang_predictions.csv",
-    }
-    path = seed_dir / file_map[dataset]
-    if not path.exists():
-        raise FileNotFoundError(f"Missing targeted predictions for {model}: {path}")
-    df = pd.read_csv(path)
-    return df[df["variant"] == variant].copy()
+# Each metric uses one side of the paired examples.
+SLICES = {
+    "Historical recall": ("verlan_test_set", "verlan", 1),
+    "Invented recall": ("verlan_test_set_invented", "verlan", 1),
+    "Slang specificity": ("slang_test_set", "slang", 0),
+}
 
 
-def _load_zero_shot_targeted(
-    model_dir: Path,
-) -> Dict[str, pd.DataFrame]:
-    """Load targeted suites for a zero-shot run."""
+def _load_chatgpt_suite() -> dict[str, pd.DataFrame]:
+    sheets = pd.read_excel(RESULTS_DIR / "ChatGPT 5 Codex High.xlsx", sheet_name=None)
     return {
-        "historical": pd.read_csv(model_dir / "verlan_test_set_predictions.csv"),
-        "invented": pd.read_csv(
-            model_dir / "verlan_test_set_invented_predictions.csv"
-        ),
-        "slang": pd.read_csv(model_dir / "slang_predictions.csv"),
+        name: df.rename(columns={"verlan_label": "label", "Output from GPT": "pred_label"})
+        for name, df in sheets.items()
     }
 
 
-def _compute_confusion_slice(
-    df: pd.DataFrame,
-    total: int,
-    positive_slice: bool,
-) -> Tuple[int, int, int, int, float]:
-    """Return (tp, fn, tn, fp, metric) for a targeted slice."""
-    labels = df["label"].astype(int)
-    preds = df["pred_label"].astype(int)
-    tp = int(((labels == 1) & (preds == 1)).sum())
-    fn = int(((labels == 1) & (preds == 0)).sum())
-    tn = int(((labels == 0) & (preds == 0)).sum())
-    fp = int(((labels == 0) & (preds == 1)).sum())
-    if positive_slice:
-        metric = tp / total
-    else:
-        metric = tn / total
-    return tp, fn, tn, fp, metric
-
-
-def _load_chatgpt_suite() -> pd.DataFrame:
-    """Aggregate GPT-5 Codex (High) predictions across targeted workbooks."""
-    xls = RESULTS_DIR / "ChatGPT 5 Codex High.xlsx"
-    frames: Iterable[pd.DataFrame] = []
-    for sheet, label_col in [
-        ("verlan_test_set", "label"),
-        ("verlan_test_set_invented", "label"),
-        ("slang_test_set", "verlan_label"),
-    ]:
-        df = pd.read_excel(xls, sheet_name=sheet)
-        df = df.rename(columns={label_col: "label"})
-        frames.append(df)
-    return pd.concat(frames, ignore_index=True)
+def _slice_score(df: pd.DataFrame, variant: str, expected: int) -> float:
+    rows = df.loc[df["variant"] == variant]
+    if rows.empty or not rows["label"].eq(expected).all():
+        raise ValueError(f"Unexpected labels or empty slice for {variant}")
+    return float(rows["pred_label"].astype(int).eq(expected).mean())
 
 
 def _plot_accuracy_distribution():
@@ -123,10 +74,10 @@ def _plot_accuracy_distribution():
             "Accuracy": float(mistral_summary["test_acc@0.5"]),
         }
     }
-    chat_df = _load_chatgpt_suite()
+    chat_df = pd.concat(_load_chatgpt_suite().values(), ignore_index=True)
     chat_labels = chat_df["label"].astype(int)
-    chat_preds = chat_df["Output from GPT"].astype(int)
-    zero_metrics["GPT-5 Codex (High) Zero Shot"] = {
+    chat_preds = chat_df["pred_label"].astype(int)
+    zero_metrics["GPT-5 Codex (targeted sets only)"] = {
         "F1": float(f1_score(chat_labels, chat_preds)),
         "Accuracy": float(accuracy_score(chat_labels, chat_preds)),
     }
@@ -136,7 +87,8 @@ def _plot_accuracy_distribution():
     colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"]
     positions = np.arange(1, len(TRAINED_MODELS) + 1)
 
-    for ax, metric in zip(axes, metric_names.keys()):
+    rng = np.random.default_rng(42)
+    for ax, metric in zip(axes, metric_names):
         values = [data[metric][i] for i in range(len(TRAINED_MODELS))]
         box = ax.boxplot(
             values,
@@ -163,7 +115,7 @@ def _plot_accuracy_distribution():
             patch.set_alpha(0.35)
         for i, seed_values in enumerate(values):
             ax.scatter(
-                np.random.normal(positions[i], 0.06, len(seed_values)),
+                rng.normal(positions[i], 0.06, len(seed_values)),
                 seed_values,
                 color=colors[i],
                 alpha=0.7,
@@ -212,87 +164,25 @@ def _plot_accuracy_distribution():
 
 
 def _collect_targeted_metrics():
-    """Gather targeted metrics and auxiliary statistics."""
-    metrics = {
-        "Slang specificity": {},
-        "Historical recall": {},
-        "Invented recall": {},
-    }
-    stds = {key: {} for key in metrics}
-    totals = {
-        "Slang specificity": 25,
-        "Historical recall": 29,
-        "Invented recall": 25,
-    }
-    variants = {
-        "Slang specificity": "slang",
-        "Historical recall": "verlan",
-        "Invented recall": "verlan",
-    }
-    positive_slice = {
-        "Slang specificity": False,
-        "Historical recall": True,
-        "Invented recall": True,
-    }
-
-    for model in TRAINED_MODELS:
-        per_seed_values = {metric: [] for metric in metrics}
-        for seed_dir in sorted((RESULTS_DIR / model).glob("seed-*")):
-            for metric in metrics:
-                subset = _load_targeted_predictions(
-                    model=model,
-                    seed_dir=seed_dir,
-                    dataset=metric.split()[0].lower(),
-                    variant=variants[metric],
-                )
-                _, _, _, _, score = _compute_confusion_slice(
-                    subset,
-                    total=totals[metric],
-                    positive_slice=positive_slice[metric],
-                )
-                per_seed_values[metric].append(score)
-        for metric, values in per_seed_values.items():
-            values = np.array(values)
-            metrics[metric][model] = values.mean()
-            stds[metric][model] = values.std(ddof=0)
-
-    # Zero-shot: Mistral + GPT
-    mistral_targeted = _load_zero_shot_targeted(
-        RESULTS_DIR / "mistral zeroshot" / "seed-42"
-    )
-    for metric in metrics:
-        dataset = metric.split()[0].lower()
-        df = mistral_targeted[dataset]
-        df = df[df["variant"] == variants[metric]]
-        _, _, _, _, score = _compute_confusion_slice(
-            df, totals[metric], positive_slice[metric]
+    metrics = {name: {} for name in SLICES}
+    stds = {name: {} for name in SLICES}
+    chat = _load_chatgpt_suite()
+    mistral = RESULTS_DIR / "mistral zeroshot" / "seed-42"
+    for metric, (sheet, variant, expected) in SLICES.items():
+        filename = "slang_predictions.csv" if sheet == "slang_test_set" else f"{sheet}_predictions.csv"
+        for model in TRAINED_MODELS:
+            scores = [
+                _slice_score(pd.read_csv(run / filename), variant, expected)
+                for run in sorted((RESULTS_DIR / model).glob("seed-*"))
+            ]
+            metrics[metric][model] = np.mean(scores)
+            stds[metric][model] = np.std(scores)
+        metrics[metric]["Mistral-7B Zero Shot"] = _slice_score(
+            pd.read_csv(mistral / filename), variant, expected
         )
-        metrics[metric]["Mistral-7B Zero Shot"] = score
-
-    chat_dfs = {
-        "historical": pd.read_excel(
-            RESULTS_DIR / "ChatGPT 5 Codex High.xlsx", sheet_name="verlan_test_set"
-        ),
-        "invented": pd.read_excel(
-            RESULTS_DIR / "ChatGPT 5 Codex High.xlsx",
-            sheet_name="verlan_test_set_invented",
-        ),
-        "slang": pd.read_excel(
-            RESULTS_DIR / "ChatGPT 5 Codex High.xlsx", sheet_name="slang_test_set"
-        ),
-    }
-    for metric in metrics:
-        dataset = metric.split()[0].lower()
-        df = chat_dfs[dataset]
-        label_col = "label" if "label" in df.columns else "verlan_label"
-        df = df[df["variant"] == variants[metric]].rename(
-            columns={label_col: "label"}
+        metrics[metric]["GPT-5 Codex (High) Zero Shot"] = _slice_score(
+            chat[sheet], variant, expected
         )
-        _, _, _, _, score = _compute_confusion_slice(
-            df, totals[metric], positive_slice[metric]
-        )
-        metrics[metric]["GPT-5 Codex (High) Zero Shot"] = score
-
     return metrics, stds
 
 
@@ -323,7 +213,7 @@ def _plot_slice_bars(metrics: Dict[str, Dict[str, float]]):
         ax.set_ylim(lower, upper)
         ax.set_ylabel("Accuracy / Recall (%)")
         ax.set_title(title)
-        ax.set_xticklabels(DISPLAY_LABELS, rotation=20, ha="right")
+        ax.set_xticks(range(len(DISPLAY_LABELS)), DISPLAY_LABELS, rotation=20, ha="right")
         for bar, val in zip(bars, values):
             if np.isnan(val):
                 continue
@@ -336,7 +226,11 @@ def _plot_slice_bars(metrics: Dict[str, Dict[str, float]]):
                 fontsize=9,
             )
         fig.tight_layout()
-        filename = metric.split()[0].lower() + "_verlan_comparison.png"
+        filename = {
+            "Historical recall": "historical_verlan_comparison.png",
+            "Invented recall": "invented_verlan_comparison.png",
+            "Slang specificity": "slang_controls_comparison.png",
+        }[metric]
         fig.savefig(FIG_DIR / filename, dpi=300)
         plt.close(fig)
 
@@ -510,10 +404,12 @@ def main():
 
     do_all = args.all or not any([args.accuracy, args.slices, args.tradeoff])
 
-    metrics, stds = _collect_targeted_metrics()
-
     if args.accuracy or do_all:
         _plot_accuracy_distribution()
+    if not (args.slices or args.tradeoff or do_all):
+        return
+
+    metrics, stds = _collect_targeted_metrics()
     if args.slices or do_all:
         _plot_slice_bars(metrics)
     if args.tradeoff or do_all:

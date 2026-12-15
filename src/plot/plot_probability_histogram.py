@@ -1,25 +1,5 @@
-
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""Plot probability histogram(s) for Verlan detection results.
-
-This script reads a CSV with at least two columns: a probability column
-in [0,1] (probability of being Verlan), and a label/target column (binary or
-categorical). It draws overlapping histograms for the two classes.
-
-Examples
---------
-Basic usage with auto-detected columns:
-    
-
-Specify explicit column names:
-    python src/plot/plot_probability_histogram.py \
-        --csv file.csv --prob-col proba --label-col label
-
-Dependencies
-------------
-- python>=3.9, pandas>=2.0, numpy>=1.25, matplotlib>=3.7
-"""
+"""Plot the distribution of predicted verlan probabilities for each class."""
 
 import argparse
 from pathlib import Path

@@ -1,45 +1,58 @@
-.gitignore
-verlan-detector/
-mistral-verlan-conv/
+# Local files and Python tooling
 .DS_Store
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.ipynb_checkpoints/
-.venv/
-.conda/
+.archive/
+.cache/
+.cache_embeds/
 .env
 .env.*
+.venv/
+.conda/
 venv/
 env/
 .vscode/
 .idea/
-dist/
-build/
-models/latest/camembert/
-
-# Model artifacts (heavy / generated)
-models/detect/_work/
-models/detect/**/camembert_mistral/
-models/convert/**/mistral-verlan-conv/
-models/detect/latest/threshold_eval.csv
-
-# Caches and tooling
-.cache/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
 .mypy_cache/
 .ruff_cache/
 .pylint.d/
 .coverage
 coverage.xml
 htmlcov/
-
-# Packaging metadata
+dist/
+build/
 *.egg-info/
 .eggs/
 pip-wheel-metadata/
 
-# Generated helper file
-repo_tree.txt
-data/.DS_Store
-final report/report folder/temp.md
-final report/report folder/temp.tex
+# Training runs and model weights
+/logs/
+/runs/
+verlan-detector/
+mistral-verlan-conv/
+models/latest/camembert/
+models/detect/_work/
+models/detect/**/camembert_mistral/
+models/detect/**/threshold_eval.csv
+models/detect/**/lr_frozen/
+models/detect/**/lr_e2e/
+models/detect/**/bert_head/
+models/detect/**/mistral_zeroshot/
+*.safetensors
+*.pt
+*.pth
+
+# LaTeX build files
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.synctex.gz
+*.toc
+*.xdv
+/myreport.out
+/report/*.out
+/report/myreport.pdf
+/report/tikz-cache/

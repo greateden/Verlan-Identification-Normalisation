@@ -1,13 +1,4 @@
-# -*- coding: utf-8 -*-
-"""Plot sentence embeddings and save the Logistic Regression decision boundary.
-
-Adds a --head argument to select which LR head to use. The visualisation
-aligns the dimensionality reduction with the head's expected features:
- - If the LR head expects D features, reduce the D-dim embeddings.
- - If it expects D+1 features (embedding + heuristic), compute the
-   heuristic feature for the sampled texts and reduce the concatenated
-   [embeddings, heuristic] matrix so the PCA projection matches the head.
-"""
+"""Project sentence embeddings and the optional lexicon feature to match a saved classifier."""
 
 import argparse
 from pathlib import Path
@@ -25,7 +16,7 @@ try:
 except Exception:  # pragma: no cover - optional dependency
     UMAP = None
 
-from ..detect.old.detect_train_lr_bert import (
+from src.experiments.detect_train_lr_bert import (
     load_data,
     load_encoder,
     embed_texts,
@@ -35,7 +26,7 @@ from ..detect.old.detect_train_lr_bert import (
 # Repository root and model path
 ROOT = Path(__file__).resolve().parents[2]
 HEAD_DEFAULT = ROOT / "models" / "detect" / "latest" / "lr_head.joblib"
-DEFAULT_OUTFILE = ROOT / "docs" / "results" / "embedding_space.png"
+DEFAULT_OUTFILE = ROOT / "runs" / "figures" / "embedding_space.png"
 REDUCERS = {"pca", "tsne", "umap"}
 
 

@@ -1,18 +1,4 @@
-# -*- coding: utf-8 -*-
-"""
-Sentence-level Verlan detector
-- Encoder: Salesforce/SFR-Embedding-Mistral (4-bit inference, BF16 compute)
-- Head: CPU LogisticRegression (class_weight balanced)
-- Pooling: mean over valid tokens (attention mask), then L2-normalize
-- Works on NVIDIA A4000 (16GB)
-
-Recommended dependency versions:
-- torch>=2.2
-- transformers>=4.41
-- bitsandbytes>=0.43
-- scikit-learn>=1.3
-- pandas, numpy, joblib, openpyxl
-"""
+"""Fit logistic regression on mean-pooled, L2-normalised Mistral embeddings."""
 
 import argparse
 import json
@@ -36,15 +22,12 @@ from src.detect.data_utils import (
 )
 from src.detect.eval_utils import confusion_from_arrays, save_predictions
 
-# ------------------------ Tunable parameters ------------------------
 MODEL_ID = "Salesforce/SFR-Embedding-Mistral"
 SEED = 42
 
-# Default batch size and length (can be overridden via CLI)
 DEF_BATCH = 32
 DEF_MAXLEN = 512
 
-# ------------------------ Stability/efficiency settings ------------------------
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128,garbage_collection_threshold:0.6")
 torch.backends.cuda.matmul.allow_tf32 = True
@@ -152,7 +135,6 @@ def main():
     clf.fit(X_train, y_train)
 
     print("Val results:")
-    # Use explicit 0.5 threshold for clarity
     yv_prob = clf.predict_proba(X_val)[:, 1]
     yv_pred = (yv_prob >= 0.5).astype(int)
     val_f1 = float(f1_score(y_val, yv_pred, zero_division=0))

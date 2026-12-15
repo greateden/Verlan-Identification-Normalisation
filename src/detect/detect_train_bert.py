@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Experiment C: Frozen Mistral encoder + BERT-style classification head
-
-This mirrors the logistic-regression baseline but swaps the CPU LR head for a
-small BERT-style classifier implemented in PyTorch. The Mistral encoder remains
-frozen while only the classifier head updates.
-"""
+"""Train a two-layer classifier on frozen Mistral embeddings."""
 
 from __future__ import annotations
 
@@ -30,16 +23,13 @@ from src.detect.data_utils import (
 )
 from src.detect.eval_utils import confusion_from_arrays, save_predictions
 
-# ------------------------ Tunable parameters ------------------------
 MODEL_ID = "Salesforce/SFR-Embedding-Mistral"
 SEED = 42
 HEAD_DROPOUT = 0.1
 
-# Default batch size and length (can be overridden via CLI)
 DEF_BATCH = 32
 DEF_MAXLEN = 512
 
-# ------------------------ Stability/efficiency settings ------------------------
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128,garbage_collection_threshold:0.6")
 torch.backends.cuda.matmul.allow_tf32 = True
